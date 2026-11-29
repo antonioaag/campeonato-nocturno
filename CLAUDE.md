@@ -223,7 +223,9 @@ campeonato**: SENIOR existe en el Nocturno 2026 y en Clausura 2026.
 - La expulsión se muestra como "Expulsado de la asociación" (así lo pidió la
   asociación), aunque el informe diga "Expulsado Liga".
 - El informe del comité se carga con `node cargar-castigados.js <xlsx>`
-  (simula) y `--aplicar`. No duplica si se vuelve a correr.
+  (simula) y `--aplicar`. No duplica si se vuelve a correr. Si trae otra
+  sanción para un castigo ya cargado (mismo nombre y fecha de inicio), lo
+  reevalúa en vez de duplicarlo, y corrige el RUT si viene uno válido distinto.
 
 ## Principio de diseño: el resultado de cancha es intocable
 

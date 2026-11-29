@@ -13,6 +13,13 @@
  *
  * - Volver a correrlo no duplica: un castigo con el mismo nombre, fecha de
  *   inicio y sanción ya cargado se salta.
+ * - Reevaluación: si el Excel trae otra sanción para un castigo ya cargado
+ *   (mismo nombre y fecha de inicio, uno solo en la base y uno solo en el
+ *   Excel), se actualizan sanción, artículo y observación en vez de cargar
+ *   otro: así un castigo que el comité sube o baja no queda duplicado. La
+ *   multa, lo marcado a mano y las fechas ya cumplidas se conservan.
+ * - Si un castigo ya cargado trae en el Excel un RUT válido distinto (un RUT
+ *   corregido), se actualiza el RUT.
  * - PAGO CASTIGO "No" = multa pendiente, "Sí" = pagada, vacío = sin multa.
  * - CUMPLIO CASTIGO "Sí" se respeta como cumplido; "No" no se fuerza: lo
  *   calcula el sistema, que es el punto de llevar el registro acá.
@@ -57,7 +64,17 @@ async function main() {
   const primerDia = dias.slice().sort()[0];
   console.log(`${aplicar ? 'CARGANDO' : 'SIMULACIÓN (usa --aplicar para guardar)'}: ${archivo}\n`);
 
-  let nuevos = 0, repetidos = 0;
+  // Cuántas filas trae el Excel por nombre y fecha: solo se reevalúa cuando
+  // hay una, para no confundir dos castigos distintos del mismo día.
+  const enExcel = new Map();
+  for (let r = 2; r <= ws.rowCount; r++) {
+    const f = ws.getRow(r);
+    if (f.getCell(cab.NOMBRE).isMerged || f.getCell(cab.SANCION).isMerged) continue;
+    const k = `${texto(celda(f, 'NOMBRE')).toLowerCase()}|${fechaIso(celda(f, 'FECHA INICIO CASTIGO'))}`;
+    enExcel.set(k, (enExcel.get(k) || 0) + 1);
+  }
+
+  let nuevos = 0, repetidos = 0, reevaluados = 0, ruts = 0;
   const avisos = [];
   for (let r = 2; r <= ws.rowCount; r++) {
     const f = ws.getRow(r);
@@ -82,8 +99,24 @@ async function main() {
       observacion: texto(celda(f, 'OBSERVACION')) || null,
     };
 
-    const ya = await db.get('SELECT id FROM castigados WHERE lower(nombre) = lower(?) AND fecha_inicio = ? AND sancion = ?', [c.nombre, c.fecha_inicio, c.sancion]);
+    const ya = await db.get('SELECT id, rut FROM castigados WHERE lower(nombre) = lower(?) AND fecha_inicio = ? AND sancion = ?', [c.nombre, c.fecha_inicio, c.sancion]);
+    const mismos = ya ? [] : await db.all('SELECT id, sancion FROM castigados WHERE lower(nombre) = lower(?) AND fecha_inicio = ?', [c.nombre, c.fecha_inicio]);
+    const previo = mismos.length === 1 && enExcel.get(`${c.nombre.toLowerCase()}|${c.fecha_inicio}`) === 1 ? mismos[0] : null;
     const ev = evaluar(c, dias);
+    if (previo) {
+      reevaluados++;
+      console.log(`~ reevaluado ${c.nombre.padEnd(28)} ${c.club.padEnd(14)} ${String(c.serie || '').padEnd(8)} ${previo.sancion} → ${c.sancion}  desde ${c.fecha_inicio}  → ${ev.estado === 'cumplido' ? 'cumplido' : 'VIGENTE'} (${ev.avance})`);
+      if (aplicar) {
+        await db.run(`UPDATE castigados SET sancion = ?, tipo = ?, cantidad = ?, articulo = ?, observacion = ?, rut = COALESCE(?, rut), updated_at = datetime('now') WHERE id = ?`,
+          [c.sancion, c.tipo, c.cantidad, c.articulo, c.observacion, c.rut && esRutValido(c.rut) ? c.rut : null, previo.id]);
+      }
+      continue;
+    }
+    if (ya && c.rut && esRutValido(c.rut) && ya.rut !== c.rut) {
+      ruts++;
+      avisos.push(`${c.nombre}: RUT ${ya.rut || '(vacío)'} → ${c.rut}`);
+      if (aplicar) await db.run(`UPDATE castigados SET rut = ?, updated_at = datetime('now') WHERE id = ?`, [c.rut, ya.id]);
+    }
     console.log(`${ya ? '= ya estaba' : '+ nuevo   '}  ${c.nombre.padEnd(28)} ${c.club.padEnd(14)} ${String(c.serie || '').padEnd(8)} ${c.sancion.padEnd(15)} desde ${c.fecha_inicio}  → ${ev.estado === 'cumplido' ? 'cumplido' : ev.estado === 'falta_pago' ? 'cumplido, falta multa' : 'VIGENTE'} (${ev.avance})`);
     if (c.tipo === 'otro') avisos.push(`Fila ${r} (${nombre}): no entiendo la sanción "${sancion}"; queda vigente hasta que se marque cumplida`);
     if (c.tipo === 'fechas' && (!primerDia || c.fecha_inicio < primerDia)) {
@@ -98,7 +131,7 @@ async function main() {
       `, [c.rut, c.nombre, c.club, c.serie, c.articulo, c.sancion, c.tipo, c.cantidad, c.fecha_inicio, c.origen, c.fechas_previas, c.multa, c.estado_manual, c.observacion]);
     }
   }
-  console.log(`\n${nuevos} nuevos, ${repetidos} ya estaban.${aplicar ? ' ✅ Guardado.' : ''}`);
+  console.log(`\n${nuevos} nuevos, ${reevaluados} reevaluados, ${repetidos} ya estaban${ruts ? ` (${ruts} con RUT corregido)` : ''}.${aplicar ? ' ✅ Guardado.' : ''}`);
   if (avisos.length) console.log(`\nPara revisar:\n- ${avisos.join('\n- ')}`);
 }
 
