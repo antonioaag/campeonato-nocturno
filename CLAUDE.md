@@ -201,6 +201,10 @@ campeonato**: SENIOR existe en el Nocturno 2026 y en Clausura 2026.
   con `node cruzar-registro.js <archivo>` (solo lee) para detectar si alguno
   se inscribe en otro club: según ANFA art. 203 eso requiere autorización del
   directorio.
+- `node quitar-equipo.js "CLUB" SERIE` (simula; `--aplicar` borra) da de baja
+  un equipo inscrito por error en el campeonato activo, solo si no tiene
+  partidos, jugadores, resoluciones, reclamos ni listas (misma regla que
+  `DELETE /api/equipos/:id`, que no tiene botón en la página).
 - Un mismo RUT puede estar en varios equipos (acuerdo de la asociación);
   `GET /jugadores/repetidos` arma el informe (mismo RUT en otro club u otra
   serie, y mismo nombre con distinto RUT).
