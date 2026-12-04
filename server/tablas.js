@@ -38,10 +38,27 @@ function compararConDescalificados(a, b) {
 // se jugó (jornada), así un adelantado entra en la tabla de cuando se jugó.
 // Las sanciones se aplican igual: la hoja muestra la situación vigente.
 async function calcularTabla(campeonatoId, serie, grupo, ajustes, hastaFecha = null, porDia = null) {
-  const equipos = await db.all(
+  const inscritos = await db.all(
     'SELECT * FROM equipos WHERE campeonato_id = ? AND serie = ? AND grupo = ? ORDER BY orden',
     [campeonatoId, serie, grupo]
   );
+
+  // Se traen todos los partidos del grupo, no solo los jugados: uno homologado
+  // por no presentarse nunca llegó a jugarse y aun así tiene que computar.
+  // Los partidos no guardan el campeonato: se sabe por el equipo local.
+  const todos = await db.all(
+    `SELECT p.* FROM partidos p JOIN equipos l ON l.id = p.local_id
+     WHERE l.campeonato_id = ? AND p.serie = ? AND p.grupo = ? AND p.fase = 'grupos'`,
+    [campeonatoId, serie, grupo]
+  );
+
+  // Un equipo sin ningún partido en el fixture de un grupo que sí lo tiene no
+  // compite: es un registro de jugadores de un club que no juega esa serie
+  // (pasó con Pichanga Sub-13 al cargar sus listas). Se deja fuera de la tabla
+  // para que no figure como eliminado con 0 partidos. Si todavía no hay
+  // fixture, se muestran todos.
+  const conPartidos = new Set(todos.flatMap(p => [p.local_id, p.visita_id]));
+  const equipos = conPartidos.size ? inscritos.filter(e => conPartidos.has(e.id)) : inscritos;
   const stats = {};
   equipos.forEach(e => {
     stats[e.id] = {
@@ -51,14 +68,7 @@ async function calcularTabla(campeonatoId, serie, grupo, ajustes, hastaFecha = n
     };
   });
 
-  // Se traen todos los partidos del grupo, no solo los jugados: uno homologado
-  // por no presentarse nunca llegó a jugarse y aun así tiene que computar.
-  // Los partidos no guardan el campeonato: se sabe por el equipo local.
-  const partidos = (await db.all(
-    `SELECT p.* FROM partidos p JOIN equipos l ON l.id = p.local_id
-     WHERE l.campeonato_id = ? AND p.serie = ? AND p.grupo = ? AND p.fase = 'grupos'`,
-    [campeonatoId, serie, grupo]
-  )).filter(p => !hastaFecha || jornadaDe(p, porDia || {}) <= hastaFecha);
+  const partidos = todos.filter(p => !hastaFecha || jornadaDe(p, porDia || {}) <= hastaFecha);
 
   partidos.forEach(p => {
     // Un WO puede dejar sin efecto los partidos del infractor: no computan

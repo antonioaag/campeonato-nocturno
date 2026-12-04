@@ -205,6 +205,10 @@ campeonato**: SENIOR existe en el Nocturno 2026 y en Clausura 2026.
   un equipo inscrito por error en el campeonato activo, solo si no tiene
   partidos, jugadores, resoluciones, reclamos ni listas (misma regla que
   `DELETE /api/equipos/:id`, que no tiene botón en la página).
+- Un equipo sin ningún partido en el fixture de su grupo (registro de
+  jugadores de un club que no juega esa serie, como Pichanga Sub-13 en el
+  Clausura) no aparece en la tabla de posiciones (`calcularTabla`), siempre
+  que el grupo ya tenga fixture. Sus jugadores siguen inscritos.
 - Un mismo RUT puede estar en varios equipos (acuerdo de la asociación);
   `GET /jugadores/repetidos` arma el informe (mismo RUT en otro club u otra
   serie, y mismo nombre con distinto RUT).
