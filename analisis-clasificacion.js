@@ -15,6 +15,10 @@
  * equipos retirados se toma como el partido del hecho: no cuenta como jugado.
  * Si el retiro ya está registrado, la opción no hace nada para ese equipo.
  *
+ * Para cada partido que falta indica si decide quién clasifica, si solo
+ * cambia el orden de los clasificados (los cruces de semifinal) o si no
+ * cambia nada.
+ *
  * Criterio, solo por puntos (los goles de los partidos que faltan no se
  * pueden adivinar):
  * - Clasificado: en cualquier resultado posible termina entre los cupos, aun
@@ -111,6 +115,53 @@ function recorrer(equipos, faltan) {
   return { peorMayorIgual, peorMayor, mejorMayor };
 }
 
+// Para cada partido que falta, dice si su resultado puede cambiar quién
+// clasifica, solo el orden de los clasificados (los cruces de semifinal) o
+// nada. Se prueba cada resultado del partido contra todas las combinaciones
+// de los demás: si alguna vez la "foto" final cambia, el partido importa.
+// La foto es por puntos: un empate en puntos en el corte o entre
+// clasificados queda como "depende de la diferencia de gol", que también
+// cuenta como cambio.
+function importanciaDePartidos(equipos, faltan, cupos) {
+  const n = equipos.length;
+  const idx = new Map(equipos.map((e, i) => [e.id, i]));
+  const pares = faltan.map(p => [idx.get(p.local_id), idx.get(p.visita_id)]);
+  const pts = equipos.map(e => e.pts);
+  const foto = () => {
+    const estado = [], orden = [];
+    for (let i = 0; i < n; i++) {
+      let mayor = 0, mayorIgual = 0;
+      for (let j = 0; j < n; j++) { if (j === i) continue; if (pts[j] > pts[i]) mayor++; if (pts[j] >= pts[i]) mayorIgual++; }
+      const dentro = mayorIgual < cupos, fuera = mayor >= cupos;
+      estado.push(dentro ? 'D' : fuera ? 'F' : 'E');
+      orden.push(dentro || !fuera ? `${mayor}-${mayorIgual}` : '-');
+    }
+    return { clasif: estado.join(''), orden: orden.join('|') };
+  };
+  const resultado = faltan.map(() => ({ clasif: false, orden: false }));
+  const aplicar = (k, r, signo) => {
+    const [l, v] = pares[k];
+    if (r === 0) pts[l] += 3 * signo; else if (r === 1) { pts[l] += signo; pts[v] += signo; } else pts[v] += 3 * signo;
+  };
+  // Recorre las combinaciones de los demás partidos y, en cada una, compara
+  // las tres fotos posibles del partido k.
+  for (let k = 0; k < pares.length; k++) {
+    const otros = pares.map((_, i) => i).filter(i => i !== k);
+    const paso = m => {
+      if (resultado[k].clasif && resultado[k].orden) return;
+      if (m === otros.length) {
+        const fotos = [0, 1, 2].map(r => { aplicar(k, r, 1); const f = foto(); aplicar(k, r, -1); return f; });
+        if (new Set(fotos.map(f => f.clasif)).size > 1) resultado[k].clasif = true;
+        if (new Set(fotos.map(f => f.orden)).size > 1) resultado[k].orden = true;
+        return;
+      }
+      for (let r = 0; r < 3; r++) { aplicar(otros[m], r, 1); paso(m + 1); aplicar(otros[m], r, -1); }
+    };
+    paso(0);
+  }
+  return resultado;
+}
+
 // Cota cuando hay demasiados partidos para recorrerlos todos: compara los
 // puntos actuales de cada uno con el máximo que pueden alcanzar los demás.
 function acotar(equipos, faltan) {
@@ -174,6 +225,16 @@ async function main() {
       });
       tabla.filter(e => e.descalificado).forEach(e => log(`   —   ${e.nombre.padEnd(16)} retirado / descalificado${ajustes.descalificados[e.id] && ajustes.descalificados[e.id].simulado ? ' (simulado)' : ''}`));
       if (faltan.length) log(`  Faltan: ${faltan.map(p => `F${p.fecha} ${p.local}-${p.visita}${p.estado === 'aplazado' ? ' (pendiente)' : ''}`).join(' · ')}`);
+      if (faltan.length && exacto && enCarrera.length > cupos) {
+        const imp = importanciaDePartidos(enCarrera, faltan, cupos);
+        const nombre = p => `F${p.fecha} ${p.local}-${p.visita}`;
+        const deciden = faltan.filter((p, i) => imp[i].clasif);
+        const orden = faltan.filter((p, i) => !imp[i].clasif && imp[i].orden);
+        const nada = faltan.filter((p, i) => !imp[i].clasif && !imp[i].orden);
+        if (deciden.length) log(`  ► Deciden quién clasifica: ${deciden.map(nombre).join(' · ')}`);
+        if (orden.length) log(`  ► Solo cambian el orden de los clasificados (cruces de semifinal): ${orden.map(nombre).join(' · ')}`);
+        if (nada.length) log(`  ► No cambian nada (completan el fixture): ${nada.map(nombre).join(' · ')}`);
+      }
     }
   }
   const dir = path.join(__dirname, 'informes');
