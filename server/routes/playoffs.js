@@ -111,11 +111,11 @@ async function calcularSiguientePaso(campeonato, serie, porFase) {
   const fases = fasesDe(campeonato.formato);
   const primera = fases[0];
   if (porFase[primera].length === 0) {
-    const gruposCompletos = await faseDeGruposTerminada(campeonato.id, serie);
+    const pendientes = await partidosSinResolver(campeonato.id, serie);
     return {
       fase: primera,
-      puede: gruposCompletos,
-      motivo: gruposCompletos ? null : 'Todavía quedan partidos de la fase de grupos sin jugar',
+      puede: pendientes.length === 0,
+      motivo: pendientes.length === 0 ? null : explicarPendientes(pendientes),
     };
   }
 
@@ -153,15 +153,39 @@ async function calcularSiguientePaso(campeonato, serie, porFase) {
 // Un partido anulado o resuelto por el tribunal no se va a jugar, pero sigue
 // figurando como pendiente en el fixture. Por eso no alcanza con contar los
 // 'programado': cuentan como resueltos los que tienen una resolución encima.
-async function faseDeGruposTerminada(campeonatoId, serie) {
+// Devuelve los que faltan, con una explicación para el admin: "quedan
+// partidos sin jugar" a secas no dice cuál ni qué hacer con él (pasó con el
+// partido del hecho de un retiro de serie, que no se resuelve solo).
+async function partidosSinResolver(campeonatoId, serie) {
   const sinJugar = await db.all(
-    `SELECT id FROM partidos
-     WHERE ${DEL_CAMPEONATO} AND serie = ? AND fase = 'grupos' AND estado != 'jugado'`,
+    `SELECT p.id, p.fecha, p.local_id, p.visita_id, l.nombre AS local, v.nombre AS visita
+     FROM partidos p JOIN equipos l ON l.id = p.local_id JOIN equipos v ON v.id = p.visita_id
+     WHERE p.${DEL_CAMPEONATO} AND p.serie = ? AND p.fase = 'grupos' AND p.estado != 'jugado'
+     ORDER BY p.fecha`,
     [campeonatoId, serie]
   );
-  if (sinJugar.length === 0) return true;
-  const { porPartido, anulados, mutuos } = await ajustesVigentes(campeonatoId, serie);
-  return sinJugar.every(p => porPartido[p.id] || anulados[p.id] || mutuos[p.id]);
+  if (sinJugar.length === 0) return [];
+  const { porPartido, anulados, mutuos, descalificados } = await ajustesVigentes(campeonatoId, serie);
+  return sinJugar
+    .filter(p => !(porPartido[p.id] || anulados[p.id] || mutuos[p.id]))
+    .map(p => {
+      const fuera = descalificados[p.local_id] || descalificados[p.visita_id];
+      let nota = 'sin resultado';
+      if (fuera && Number(fuera.partidoId) === Number(p.id)) {
+        nota = `es el partido del hecho del ${fuera.retiro ? 'retiro de serie' : 'WO'} de ${fuera.equipo}: regístrale su propia resolución (homologación o WO mutuo)`;
+      } else if (fuera) {
+        nota = `${fuera.equipo} está fuera del campeonato: regístrale una homologación`;
+      }
+      return { ...p, nota };
+    });
+}
+
+async function faseDeGruposTerminada(campeonatoId, serie) {
+  return (await partidosSinResolver(campeonatoId, serie)).length === 0;
+}
+
+function explicarPendientes(pendientes) {
+  return `Faltan por resolver: ${pendientes.map(p => `F${p.fecha} ${p.local}-${p.visita} (${p.nota})`).join('; ')}`;
 }
 
 // Genera la fase pedida. La primera (cuartos o semifinal, según el formato)
@@ -186,8 +210,9 @@ router.post('/generar', requireAuth, requireAdmin, campeonatoDeLaPeticion, async
 
   let cruces;
   if (fase === fases[0]) {
-    if (!(await faseDeGruposTerminada(campeonato.id, serie))) {
-      return res.status(400).json({ error: `No se puede generar ${NOMBRE_FASE[fase].toLowerCase()}: faltan partidos de la fase de grupos por jugar` });
+    const pendientes = await partidosSinResolver(campeonato.id, serie);
+    if (pendientes.length) {
+      return res.status(400).json({ error: `No se puede generar ${NOMBRE_FASE[fase].toLowerCase()}. ${explicarPendientes(pendientes)}` });
     }
     try {
       cruces = (await armarPrimeraFase(campeonato, serie)).map(c => ({ llave: c.llave, localId: c.local.id, visitaId: c.visita.id }));

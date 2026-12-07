@@ -224,6 +224,13 @@ async function main() {
         log(`  ${String(i + 1).padStart(2)}º  ${e.nombre.padEnd(16)} ${String(e.pj).padStart(3)} ${String(e.pts).padStart(4)} ${String(pa).padStart(6)} ${String(e.pts + 3 * pa).padStart(5)}  ${estado}`);
       });
       tabla.filter(e => e.descalificado).forEach(e => log(`   —   ${e.nombre.padEnd(16)} retirado / descalificado${ajustes.descalificados[e.id] && ajustes.descalificados[e.id].simulado ? ' (simulado)' : ''}`));
+      // Un partido de un retirado que su resolución no alcanza (el partido del
+      // hecho) no cambia la tabla, pero sin resolución propia no deja generar
+      // las eliminatorias. Se avisa aparte porque no figura entre los que faltan.
+      const sinResolver = partidos.filter(p => p.estado !== 'jugado' && !ajustes.porPartido[p.id] && !ajustes.anulados[p.id]
+        && !(ajustes.mutuos && ajustes.mutuos[p.id])
+        && [p.local_id, p.visita_id].some(id => ajustes.descalificados[id] && !ajustes.descalificados[id].simulado));
+      if (sinResolver.length) log(`  ⚠ Sin resolución (bloquean las eliminatorias; homologar o WO mutuo): ${sinResolver.map(p => `F${p.fecha} ${p.local}-${p.visita}`).join(' · ')}`);
       if (faltan.length) log(`  Faltan: ${faltan.map(p => `F${p.fecha} ${p.local}-${p.visita}${p.estado === 'aplazado' ? ' (pendiente)' : ''}`).join(' · ')}`);
       if (faltan.length && exacto && enCarrera.length > cupos) {
         const imp = importanciaDePartidos(enCarrera, faltan, cupos);

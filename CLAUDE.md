@@ -277,7 +277,9 @@ campeonato por un hecho grave (por ejemplo, una batalla campal), en cualquier
 formato. Misma regla de la mitad que el WO (ANFA art. 183, Liga art. 221), con
 lo jugado congelado en `wo_jugados` / `wo_total` / `wo_corte`, pero sin 3-0. El
 partido del hecho (opcional, `partido_id`) no cuenta como jugado ni da 1-0: se
-resuelve con su propia resolución. Revocarlo deja todo como estaba.
+resuelve con su propia resolución (homologación o WO mutuo): mientras no la tenga,
+las eliminatorias de esa serie no se pueden generar. El error de "Generar" y
+`analisis-clasificacion.js` nombran el partido que falta. Revocarlo deja todo como estaba.
 
 ## Pestañas que se publican
 
