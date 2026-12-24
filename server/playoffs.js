@@ -133,9 +133,18 @@ function marcador(partido) {
 // A partido único: gana quien marcó más goles y, si empataron, quien ganó la
 // definición por penales. Devuelve null si todavía no hay ganador (partido sin
 // jugar, o empatado y sin penales cargados).
+//
+// Si el tribunal homologó la llave (por ejemplo, un reclamo acogido por un
+// jugador mal inscrito), avanza quien ganó la homologación aunque en cancha
+// haya ganado el otro: el marcador jugado se conserva, pero ya no decide.
+// `homologacion` lo agregan las rutas desde ajustesVigentes().
 function ganadorDe(partido) {
-  if (partido.estado !== 'jugado') return null;
   const m = marcador(partido);
+  const h = partido.homologacion;
+  if (h && h.golesLocal !== h.golesVisita) {
+    return h.golesLocal > h.golesVisita ? m.localId : m.visitaId;
+  }
+  if (partido.estado !== 'jugado') return null;
   if (m.local > m.visita) return m.localId;
   if (m.visita > m.local) return m.visitaId;
 

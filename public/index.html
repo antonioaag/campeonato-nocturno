@@ -2061,7 +2061,14 @@
         async function cargarPartidosDeLaSerie() {
             const grupos = await gruposDeSerie();
             const porGrupo = await Promise.all(grupos.map(g => api(`/partidos?serie=${serieActual}&grupo=${g}`)));
-            const partidos = porGrupo.flat();
+            // También las llaves de eliminatorias, para poder homologarlas
+            // (reclamo acogido en una semifinal, por ejemplo).
+            let llaves = [];
+            try {
+                const cuadro = await api(`/playoffs?serie=${serieActual}`);
+                llaves = Object.values(cuadro.fases || {}).flat();
+            } catch (e) { llaves = []; }
+            const partidos = porGrupo.flat().concat(llaves);
             cachearPartidos(partidos);
             return partidos;
         }
@@ -2072,7 +2079,8 @@
 
         function opcionesPartidos(partidos) {
             return partidos.map(p => {
-                const fecha = p.fechaPartido ? p.fechaPartido + ' · ' : '';
+                const fase = p.fase && p.fase !== 'grupos' ? p.fase.charAt(0).toUpperCase() + p.fase.slice(1) + ' · ' : '';
+                const fecha = fase + (p.fechaPartido ? p.fechaPartido + ' · ' : '');
                 const marcador = p.estado === 'jugado' ? ` (${p.golesLocal}-${p.golesVisita})` : ' (sin jugar)';
                 return `<option value="${p.id}">${escapeHtml(fecha + p.local + ' vs ' + p.visita + marcador)}</option>`;
             }).join('');
@@ -2700,7 +2708,11 @@
         }
 
         // Ganador de una llave: por goles y, si hubo empate, por penales.
+        // Si el tribunal homologó la llave, avanza quien ganó la homologación,
+        // aunque el marcador de cancha diga otra cosa (el servidor hace lo mismo).
         function ganadorDeLlave(p) {
+            const h = p && p.homologacion;
+            if (h && h.golesLocal !== h.golesVisita) return h.golesLocal > h.golesVisita ? p.localId : p.visitaId;
             if (!p || p.estado !== 'jugado') return null;
             if (p.golesLocal > p.golesVisita) return p.localId;
             if (p.golesVisita > p.golesLocal) return p.visitaId;
@@ -2806,6 +2818,7 @@
                         ${lado(p.visita, idGanador === p.visitaId, 'justify-end text-right')}
                     </div>
                     ${camposPenales}
+                    ${p.homologacion ? `<p class="text-[11px] text-noc-goldlight mt-2">Homologado ${p.homologacion.golesLocal} - ${p.homologacion.golesVisita}${p.homologacion.articulo ? ' · ' + escapeHtml(p.homologacion.articulo) : ''}</p>` : ''}
                     ${detalles ? `<p class="text-[11px] text-white/40 mt-2">${escapeHtml(detalles)}</p>` : ''}
                     ${logueado ? `
                     <div class="flex flex-wrap gap-1 justify-center mt-3 pt-2 border-t border-noc-purple2/50">

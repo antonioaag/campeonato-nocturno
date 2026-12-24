@@ -14,6 +14,13 @@ const {
 
 const router = express.Router();
 
+// Agrega a cada partido de eliminatorias la homologación vigente que tenga
+// encima, para que el cuadro la muestre y el avance de fase la respete.
+async function conHomologaciones(campeonatoId, serie, partidos) {
+  const { porPartido } = await ajustesVigentes(campeonatoId, serie);
+  return partidos.map(p => (porPartido[p.id] ? { ...p, homologacion: porPartido[p.id] } : p));
+}
+
 
 const SELECT_PLAYOFFS = `
   SELECT
@@ -66,7 +73,7 @@ router.get('/', authOpcional, campeonatoDeLaPeticion, asyncHandler(async (req, r
     });
   }
 
-  const partidos = await db.all(SELECT_PLAYOFFS, [campeonato.id, serie]);
+  const partidos = await conHomologaciones(campeonato.id, serie, await db.all(SELECT_PLAYOFFS, [campeonato.id, serie]));
   const porFase = {};
   FASES.forEach(f => { porFase[f] = partidos.filter(p => p.fase === f); });
 
@@ -127,7 +134,7 @@ async function calcularSiguientePaso(campeonato, serie, porFase) {
     if (!siguiente) return { fase: null, puede: false, motivo: 'El campeonato ya tiene su final definida' };
     if (porFase[siguiente].length > 0) continue;
 
-    const sinJugar = partidos.filter(p => p.estado !== 'jugado');
+    const sinJugar = partidos.filter(p => p.estado !== 'jugado' && !p.homologacion);
     if (sinJugar.length > 0) {
       return {
         fase: siguiente,
@@ -221,12 +228,12 @@ router.post('/generar', requireAuth, requireAdmin, campeonatoDeLaPeticion, async
     }
   } else {
     const faseAnterior = fases[fases.indexOf(fase) - 1];
-    const partidosAnteriores = await db.all(
+    const partidosAnteriores = await conHomologaciones(campeonato.id, serie, await db.all(
       `SELECT id, llave, local_id, visita_id, goles_local, goles_visita,
               penales_local, penales_visita, estado
        FROM partidos WHERE ${DEL_CAMPEONATO} AND serie = ? AND fase = ?`,
       [campeonato.id, serie, faseAnterior]
-    );
+    ));
     if (partidosAnteriores.length !== LLAVES_POR_FASE[faseAnterior]) {
       return res.status(400).json({ error: `Primero hay que generar ${NOMBRE_FASE[faseAnterior].toLowerCase()}` });
     }
